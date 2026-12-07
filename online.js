@@ -76,7 +76,7 @@ function detach(msg=''){
  unsub?.();unsub=null;code='';room=null;live=false;activeKey='';cleanDraft();store(SESSION,null);mode='home';setMessage(msg);draw();
 }
 function attach(c){
- unsub?.();cleanDraft();mode='online';code=c;room=null;activeKey='';live=false;lastTick=-1;offset=0;
+ unsub?.();cleanDraft();mode='online';code=c;room=null;activeKey='';live=false;lastTick=-1;offset=Number(localStorageSafe('ordene.live.clock-offset'))||0;
  store(SESSION,{code:c,uid});setMessage('Conectando…');draw();
  unsub=api.onSnapshot(ref(c),{includeMetadataChanges:true},snap=>{
   if(code!==c)return;
@@ -87,13 +87,13 @@ function attach(c){
   const oldPhase=room?.phase,oldRound=room?.round;
   room=r;
   // A start snapshot can arrive before the official server timestamp.
-  if(r.phase==='playing'&&r.startedAt&&oldRound!==r.round&&r.startedAt.toMillis()>Date.now()+1000)offset=r.startedAt.toMillis()-Date.now();
+  if(r.phase==='playing'&&r.startedAt&&oldPhase&&oldPhase!=='playing'&&live){const delta=r.startedAt.toMillis()-Date.now();if(Math.abs(delta-offset)>2000){offset=delta;store('ordene.live.clock-offset',offset)}}
   if(r.phase==='playing'&&r.startedAt&&draftRound!==r.round){
    cleanDraft();draftRound=r.round;draft=[...(own()?.order||r.order)];
    const cached=localStorageSafe(draftKey());if(!own()?.done&&validOrder(cached)&&JSON.stringify(cached)!==JSON.stringify(draft)){draft=cached;dirty=true}
    lastTick=-1;
   }
-  if(r.phase==='playing'&&own()?.done){dirty=false;finalWanted=false;draft=[...own().order]}
+  if(r.phase==='playing'&&own()?.done){dirty=false;finalWanted=false;const changed=JSON.stringify(draft)!==JSON.stringify(own().order);draft=[...own().order];if(changed){cancelDrag();drawItems()}}
   if(oldPhase==='playing'&&r.phase!=='playing'){alarm();cleanDraft()}
   const key=[r.phase,r.round,r.phase==='lobby'?r.ids.join(','):''].join(':');
   if(key!==activeKey){activeKey=key;draw()}else{sync()}
@@ -128,7 +128,7 @@ async function flush(){
    else finalWanted=false;
   }
  }finally{
-  inFlight=false;if(code===c&&room?.round===rn){if(dirty&&!finalWanted&&remaining()>0)setTimeout(flush,400);sync();tick()}
+  inFlight=false;if(room?.phase==='playing'&&dirty&&remaining()>0)setTimeout(flush,150);if(code===c&&room?.round===rn){sync();tick()}
  }
 }
 function finalize(){
@@ -176,7 +176,7 @@ function lobbyView(){
  const settings=host()?'<div class="live-settings"><label for="live-rounds">Rodadas</label><select id="live-rounds"><option>5</option><option selected>8</option><option>10</option><option>15</option><option>20</option><option>120</option></select></div><button class="live-btn primary" data-live="start">Iniciar partida <span>↗</span></button>':'<div class="live-wait-note">Aguardando início</div>';
  return shell(roomHeader(),'<section class="live-panel"><div class="live-sectionhead"><h1>Sala</h1><span class="live-count">'+room.ids.length+'/6</span></div><ul class="live-players">'+people+'</ul>'+settings+'</section>'+(host()?'<button class="live-text danger-text" data-live="close">Encerrar sala</button>':''));
 }
-function questionLive(){return BANK.get(room.deck[room.round])}
+function questionLive(){return room?.deck?BANK.get(room.deck[room.round]):undefined}
 function itemMarkup(){
  const q=questionLive();if(!q)return '';
  return draft.map((id,i)=>'<li class="live-item" data-item="'+id+'"><span class="live-index">'+String(i+1).padStart(2,'0')+'</span><span class="live-itemname">'+esc(q.items[id][0])+'</span><button class="live-grip" data-grip="'+id+'" aria-label="Arrastar '+esc(q.items[id][0])+'">'+icon('grip')+'</button><div class="live-arrows"><button data-live="move" data-itemid="'+id+'" data-dir="-1" aria-label="Subir" '+(i===0?'disabled':'')+'>'+icon('up')+'</button><button data-live="move" data-itemid="'+id+'" data-dir="1" aria-label="Descer" '+(i===4?'disabled':'')+'>'+icon('down')+'</button></div></li>').join('');
@@ -235,12 +235,12 @@ function tick(){
  if(sec===0||complete()){if(dragging)cancelDrag();sync();reveal()}
 }
 function cancelDrag(){
- if(!dragging)return;const d=dragging;dragging=null;d.row.classList.remove('dragging');d.row.style.transform='';try{d.handle.releasePointerCapture(d.id)}catch{};if(d.list.isConnected)d.list.innerHTML=itemMarkup();
+ if(!dragging)return;const d=dragging;dragging=null;d.row.classList.remove('dragging');d.row.style.transform='';try{if(main.hasPointerCapture(d.id))main.releasePointerCapture(d.id)}catch{};if(d.list.isConnected&&room?.phase==='playing')d.list.innerHTML=itemMarkup();
 }
 main.addEventListener('pointerdown',e=>{
  const h=e.target.closest('[data-grip]');if(!h||mode!=='online'||locked()||dragging||e.button!==0)return;
  e.preventDefault();const row=h.closest('li'),list=row.parentElement;
- dragging={id:e.pointerId,handle:h,row,list,y:e.clientY,initial:[...draft]};row.classList.add('dragging');try{h.setPointerCapture(e.pointerId)}catch{}
+ dragging={id:e.pointerId,handle:h,row,list,y:e.clientY,initial:[...draft]};row.classList.add('dragging');try{main.setPointerCapture(e.pointerId)}catch{}
 });
 main.addEventListener('pointermove',e=>{
  const d=dragging;if(!d||e.pointerId!==d.id)return;e.preventDefault();
@@ -251,7 +251,7 @@ main.addEventListener('pointermove',e=>{
 });
 function endDrag(e,cancel=false){
  const d=dragging;if(!d||e.pointerId!==d.id)return;
- const order=[...d.list.children].map(x=>Number(x.dataset.item));dragging=null;d.row.classList.remove('dragging');try{d.handle.releasePointerCapture(d.id)}catch{}
+ const order=[...d.list.children].map(x=>Number(x.dataset.item));dragging=null;d.row.classList.remove('dragging');try{if(main.hasPointerCapture(d.id))main.releasePointerCapture(d.id)}catch{}
  if(!cancel&&!locked())setDraft(order);else drawItems();
 }
 main.addEventListener('pointerup',e=>endDrag(e));main.addEventListener('pointercancel',e=>endDrag(e,true));main.addEventListener('lostpointercapture',e=>endDrag(e,true));

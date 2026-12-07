@@ -7,3 +7,5 @@
 @media(max-width:360px){.save-state #save-text{display:none}.live-roundbar .live-kicker{font-size:8px}.live-itemname{font-size:13px}.live-panel{padding:14px}.live-roomactions .live-text{font-size:11px}}
 /* Keep the local mode, but remove nonessential promotional copy. */
 body:not(.live-mode) .lobby-intro .lead,body:not(.live-mode) .mini-demo,body:not(.live-mode) .lobby-meta,body:not(.live-mode) .form-note,body:not(.live-mode) .help-text,body:not(.live-mode) .rule-foot{display:none}
+
+@media(max-width:650px){.live-roundbar{position:sticky;top:0;z-index:5;background:var(--bg);padding:9px 4px;box-shadow:0 6px 7px -7px #18251f50}}
