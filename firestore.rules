@@ -1,0 +1,144 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /cinemaRooms/{code} {
+      function signed() { return request.auth != null; }
+      function me() { return request.auth.uid; }
+      function old() { return resource.data; }
+      function next() { return request.resource.data; }
+      function only(fields) { return next().diff(old()).affectedKeys().hasOnly(fields); }
+      function ownPlayerOnly() { return next().players.diff(old().players).affectedKeys().hasOnly([me()]); }
+      function validName(p) { return p.name is string && p.name.size() > 0 && p.name.size() <= 24; }
+      function validPlayer(p) {
+        return p.keys().hasAll(['name','round','errors','score','status','guess'])
+          && p.keys().hasOnly(['name','round','errors','score','status','guess'])
+          && validName(p) && p.round is int && p.round >= 0
+          && p.errors is int && p.errors >= 0 && p.errors <= 5
+          && p.score is int && p.score >= 0 && p.guess is string && p.guess.size() <= 500
+          && p.status in ['ready','playing','won','lost'];
+      }
+      function fresh(p) {
+        return validPlayer(p) && p.round == 0 && p.errors == 0 && p.score == 0 && p.status == 'ready' && p.guess == '';
+      }
+      function validFilm(f) {
+        return f is map && f.keys().hasAll(['title','year','director','synopsis','genres','poster_path','keywords','_nTitle'])
+          && f.keys().hasOnly(['title','year','director','synopsis','genres','poster_path','keywords','_nTitle'])
+          && f.title is string && f.title.size() > 0 && f._nTitle is string && f._nTitle.size() > 0
+          && f.year is string && f.director is string && f.synopsis is string
+          && f.genres is list && f.poster_path is string && f.keywords is list;
+      }
+      function hostAdvance() {
+        return old().host == me() && only(['round','film'])
+          && old().players.size() >= 2 && next().round == old().round + 1
+          && validFilm(next().film);
+      }
+      function joinRoom() {
+        return old().round == 0 && !(me() in old().players) && me() in next().players
+          && next().players.size() == old().players.size() + 1 && next().players.size() <= 6
+          && fresh(next().players[me()]);
+      }
+      function leaveRoom() {
+        return old().host != me() && me() in old().players && !(me() in next().players)
+          && next().players.size() == old().players.size() - 1;
+      }
+      function previousErrors(p) { return p.round == old().round ? p.errors : 0; }
+      function validGuess(p, q) {
+        let errors = previousErrors(p);
+        return old().round > 0 && (p.round < old().round || p.status == 'playing')
+          && validPlayer(q) && q.round == old().round && q.name == p.name && q.guess.size() > 0
+          && ((q.guess == old().film._nTitle && q.status == 'won' && q.errors == errors && q.score == p.score + 5 - errors)
+          || (q.guess != old().film._nTitle && q.errors == errors + 1 && q.score == p.score
+              && q.status == (q.errors == 5 ? 'lost' : 'playing')));
+      }
+      allow get: if signed();
+      allow list: if false;
+      allow create: if signed() && code.matches('^[A-HJ-NP-Z2-9]{8}$')
+        && next().keys().hasAll(['host','round','film','players'])
+        && next().keys().hasOnly(['host','round','film','players'])
+        && next().host == me() && next().round == 0 && next().film == null
+        && next().players.keys().hasOnly([me()]) && next().players.size() == 1 && fresh(next().players[me()]);
+      allow update: if signed() && (hostAdvance()
+        || (only(['players']) && ownPlayerOnly() && (joinRoom() || leaveRoom()
+          || (me() in old().players && me() in next().players && validGuess(old().players[me()],next().players[me()])))));
+      allow delete: if signed() && old().host == me();
+    }
+    // Ordene — salas independentes do CinemaBattle.
+    match /ordeneRooms/{code} {
+      function signed() { return request.auth != null; }
+      function me() { return request.auth.uid; }
+      function old() { return resource.data; }
+      function next() { return request.resource.data; }
+      function only(fields) { return next().diff(old()).affectedKeys().hasOnly(fields); }
+      function name(n) { return n is string && n.size() > 0 && n.size() <= 32; }
+      function ownOnly() { return next().players.diff(old().players).affectedKeys().hasOnly([me()]); }
+      function memberShape(r) {
+        return r.ids is list && r.players is map && r.ids.size() >= 1 && r.ids.size() <= 6
+          && r.ids.toSet().size() == r.ids.size() && r.players.keys().toSet() == r.ids.toSet()
+          && r.ids[0] == r.host;
+      }
+      function join() {
+        return old().game == null && next().game == null && only(['ids','players'])
+          && !(me() in old().players) && ownOnly() && memberShape(next())
+          && next().ids == old().ids.concat([me()]) && name(next().players[me()]);
+      }
+      function leave() {
+        return old().game == null && next().game == null && only(['ids','players'])
+          && me() != old().host && me() in old().players && ownOnly() && memberShape(next())
+          && next().ids == old().ids.removeAll([me()]);
+      }
+      function names(g,r) {
+        return g.players is list && g.players.size() == r.ids.size()
+          && g.players[0] == r.players[r.ids[0]] && g.players[1] == r.players[r.ids[1]]
+          && (r.ids.size() < 3 || g.players[2] == r.players[r.ids[2]])
+          && (r.ids.size() < 4 || g.players[3] == r.players[r.ids[3]])
+          && (r.ids.size() < 5 || g.players[4] == r.players[r.ids[4]])
+          && (r.ids.size() < 6 || g.players[5] == r.players[r.ids[5]]);
+      }
+      function start(g) {
+        return old().game == null && old().host == me() && only(['game']) && old().ids.size() >= 2
+          && g.keys().hasOnly(['version','mode','phase','drafts','players','deck','round','turn','order','history'])
+          && g.version == 1 && g.mode == 'exclusive' && g.phase == 'handoff'
+          && names(g,old()) && g.drafts == g.players && g.round == 0 && g.turn == 0
+          && g.deck is list && g.deck.size() >= g.players.size() && g.deck.size() <= 120
+          && g.deck.size() % g.players.size() == 0 && g.deck.toSet().size() == g.deck.size()
+          && g.order == [] && g.history == [];
+      }
+      function active(g) { return old().ids[(g.round+g.turn)%g.players.size()] == me(); }
+      function permutation(a) { return a is list && a.size() == 5 && a.hasAll([0,1,2,3,4]); }
+      function hits(a) { return (a[0]==0?1:0)+(a[1]==1?1:0)+(a[2]==2?1:0)+(a[3]==3?1:0)+(a[4]==4?1:0); }
+      function changed(g,h,fields) { return h.diff(g).affectedKeys().hasOnly(fields); }
+      function result(g,h) {
+        let a = h.order;
+        let n = hits(a);
+        let row = {'round':g.round,'question':g.deck[g.round*g.players.size()+g.turn],
+          'player':(g.round+g.turn)%g.players.size(),'order':a,'hits':n,'points':n*10+(n==5?10:0)};
+        return h.history == g.history.concat([row]);
+      }
+      function advance(g,h) {
+        let count = g.players.size();
+        return h.order == [] && changed(g,h,['round','turn','phase','order'])
+          && ((g.turn < count-1 && h.round == g.round && h.turn == g.turn+1 && h.phase == 'handoff')
+          || (g.turn == count-1 && (g.round+1)*count < g.deck.size()
+              && h.round == g.round+1 && h.turn == 0 && h.phase == 'handoff')
+          || (g.turn == count-1 && (g.round+1)*count == g.deck.size()
+              && h.round == g.round && h.turn == g.turn && h.phase == 'final'));
+      }
+      function play(g,h) {
+        return old().game != null && only(['game']) && me() in old().players
+          && ((active(g) && g.phase == 'handoff' && h.phase == 'play'
+                && changed(g,h,['phase','order']) && permutation(h.order))
+          || (active(g) && g.phase == 'play' && h.phase == 'feedback'
+                && changed(g,h,['phase','order','history']) && permutation(h.order) && result(g,h))
+          || ((active(g) || old().host == me()) && g.phase == 'feedback' && advance(g,h)));
+      }
+      allow get: if signed();
+      allow list: if false;
+      allow create: if signed() && code.matches('^[A-HJ-NP-Z2-9]{8}$')
+        && next().keys().hasOnly(['host','ids','players','game']) && next().host == me()
+        && next().game == null && next().ids == [me()] && memberShape(next()) && name(next().players[me()]);
+      allow update: if signed() && (join() || leave() || start(next().game) || play(old().game,next().game));
+      allow delete: if signed() && old().host == me();
+    }
+
+  }
+}

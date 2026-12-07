@@ -8,6 +8,8 @@
   <title>Ordem — O jogo de colocar tudo no lugar</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="script.js"></script>
+  <script defer src="online.js?v=1"></script>
+  <link rel="stylesheet" href="online.css?v=1">
 </head>
 <body>
   <a class="skip-link" href="#main">Pular para o conteúdo</a>
@@ -21,6 +23,17 @@
       </div>
     </div>
   </header>
+  <section id="online-bar" class="online-bar" aria-label="Multiplayer online">
+    <div class="online-strip"><div><strong id="online-title">Multiplayer online</strong><p id="online-caption">Jogue com amigos em outros dispositivos.</p></div><button class="button secondary" id="online-toggle" type="button" aria-expanded="false">Jogar online</button></div>
+    <div id="online-setup" hidden>
+      <label for="online-name">Seu nome</label><input id="online-name" maxlength="32" autocomplete="nickname" placeholder="Como quer ser chamado?">
+      <button class="button primary" id="online-create" type="button">Criar sala</button>
+      <label for="online-code">Código da sala</label><input id="online-code" maxlength="8" autocapitalize="characters" autocomplete="off" placeholder="8 caracteres">
+      <button class="button secondary" id="online-join" type="button">Entrar na sala</button>
+    </div>
+    <div id="online-room" hidden><button class="button secondary" id="online-copy" type="button">Copiar convite</button><button class="button secondary" id="online-leave" type="button">Sair da sala</button><button class="button danger" id="online-close" type="button" hidden>Encerrar sala</button></div>
+    <p id="online-message" role="status" aria-live="polite"></p>
+  </section>
   <div class="layout" id="layout">
     <main id="main" tabindex="-1"></main>
     <aside class="sidebar" id="sidebar" aria-label="Placar e regras" hidden></aside>
