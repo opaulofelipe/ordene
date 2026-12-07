@@ -187,8 +187,22 @@ service cloud.firestore {
         return member() && old().phase == 'playing' && only(['phase']) && next().phase == 'reveal'
           && (!beforeEnd() || allDone());
       }
+      function readyMap() { return old().get('ready', {}); }
+      function readyAt(i) {
+        return old().ids.size() <= i || readyMap().get(old().ids[i], false) == true;
+      }
+      function allReady() {
+        return readyAt(0) && readyAt(1) && readyAt(2) && readyAt(3) && readyAt(4) && readyAt(5);
+      }
+      function markReady() {
+        return member() && old().phase == 'reveal' && only(['ready'])
+          && next().ready is map && next().ready.diff(readyMap()).affectedKeys().hasOnly([me()])
+          && next().ready.get(me(), false) == true;
+      }
       function advance() {
-        return host() && old().phase == 'reveal' && only(['phase','round','order','startedAt','answers','history'])
+        return member() && old().phase == 'reveal' && allReady()
+          && only(['phase','round','order','startedAt','answers','history','ready'])
+          && next().get('ready', {}) == {}
           && next().history == old().history.concat([{'order':old().order,'answers':old().answers}])
           && ((old().round + 1 < old().deck.size() && next().phase == 'playing'
               && next().round == old().round + 1 && perm(next().order)
@@ -201,11 +215,11 @@ service cloud.firestore {
       allow list: if false;
       allow create: if signed() && code.matches('^[A-HJ-NP-Z2-9]{8}$')
         && next().keys().hasAll(['host','ids','players','phase','deck','round','order','startedAt','answers','history'])
-        && next().keys().hasOnly(['host','ids','players','phase','deck','round','order','startedAt','answers','history'])
-        && next().host == me() && next().ids == [me()] && members(next()) && name(next().players[me()])
+        && next().keys().hasOnly(['host','ids','players','phase','deck','round','order','startedAt','answers','history','ready'])
+        && next().get('ready', {}) == {} && next().host == me() && next().ids == [me()] && members(next()) && name(next().players[me()])
         && next().phase == 'lobby' && next().deck == [] && next().round == 0 && next().order == []
         && next().startedAt == null && next().answers == {} && next().history == [];
-      allow update: if signed() && (lobbyChange() || start() || myAnswer() || reveal() || advance());
+      allow update: if signed() && (lobbyChange() || start() || markReady() || advance() || reveal() || myAnswer());
       allow delete: if signed() && host();
     }
 

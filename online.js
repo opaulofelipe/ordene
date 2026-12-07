@@ -6,7 +6,7 @@ const SESSION='ordene.live.v2', NAME='ordene.online.name', SOUND='ordene.live.so
 const ALPHABET='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 let mode='home', api,db,uid,connection,code='',room=null,unsub=null,live=false,busy=false;
 let draft=[],draftRound=-1,dirty=false,inFlight=false,finalWanted=false,sendTimer=0;
-let revealBusy=false,lastRevealAttempt=0,dragging=null,clock=0,lastTick=-1,activeKey='',offset=0;
+let revealBusy=false,lastRevealAttempt=0,advanceBusy=false,lastAdvanceAttempt=0,dragging=null,clock=0,lastTick=-1,activeKey='',offset=0;
 let audio, muted=localStorageSafe(SOUND)===false, message='',messageError=false, rememberedName=localStorageSafe(NAME)||'';
 const soundButton=document.getElementById('live-sound');
 function localStorageSafe(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
@@ -18,6 +18,8 @@ const ref=(c=code)=>api.doc(db,'ordeneLiveRooms',c);
 const host=()=>room?.host===uid;
 const own=()=>room?.answers?.[uid];
 const complete=()=>room?.ids?.every(id=>room.answers[id]?.done===true);
+const allReady=(r=room)=>!!r&&r.ids.every(id=>r.ready?.[id]===true);
+const countReady=()=>room?.ids?.filter(id=>room.ready?.[id]===true).length||0;
 const countDone=()=>room?.ids?.filter(id=>room.answers[id]?.done).length||0;
 const now=()=>Date.now()+offset;
 const remaining=()=>room?.startedAt?.toMillis?Math.max(0,Math.ceil((room.startedAt.toMillis()+60000-now())/1000)):60;
@@ -50,7 +52,7 @@ async function connect(){
 }
 async function act(fn){if(busy)return;busy=true;sync();try{await fn()}catch(e){fail(e)}finally{busy=false;sync()}}
 function getName(){const n=($('#live-name')?.value||rememberedName).trim();if(!n||n.length>32)throw Error('Informe seu nome.');rememberedName=n;store(NAME,n);return n}
-function baseRoom(name){return {host:uid,ids:[uid],players:{[uid]:name},phase:'lobby',deck:[],round:0,order:[],startedAt:null,answers:{},history:[]}}
+function baseRoom(name){return {host:uid,ids:[uid],players:{[uid]:name},phase:'lobby',deck:[],round:0,order:[],startedAt:null,answers:{},history:[],ready:{}}}
 async function create(){
  const name=getName();await connect();
  for(let i=0;i<5;i++){
@@ -146,15 +148,31 @@ async function reveal(){
  })}catch(e){if(e.code!=='permission-denied'&&e.code!=='unavailable')console.warn(e)}
  finally{revealBusy=false}
 }
-async function nextRound(){
- if(!host()||!live||room?.phase!=='reveal')return;
- const c=code,rn=room.round,order=newOrder();
+async function markReady(){
+ if(!live||room?.phase!=='reveal'||room.ready?.[uid])return;
+ const c=code,rn=room.round;
  await api.runTransaction(db,async tx=>{
-  const s=await tx.get(ref(c)),r=s.data();if(!r||r.phase!=='reveal'||r.round!==rn||r.host!==uid)return;
-  const history=[...r.history,{order:r.order,answers:r.answers}];
-  if(r.round+1===r.deck.length)tx.update(ref(c),{phase:'final',history});
-  else tx.update(ref(c),{phase:'playing',round:r.round+1,order,startedAt:api.serverTimestamp(),answers:{},history});
- });setMessage('');
+  const s=await tx.get(ref(c)),r=s.data();
+  if(!r||r.phase!=='reveal'||r.round!==rn||!r.ids.includes(uid)||r.ready?.[uid])return;
+  tx.update(ref(c),{ready:{...(r.ready||{}),[uid]:true}});
+ });
+ setMessage('');
+}
+async function nextRound(){
+ if(advanceBusy||!live||!navigator.onLine||room?.phase!=='reveal'||!allReady())return;
+ if(Date.now()-lastAdvanceAttempt<1000)return;
+ lastAdvanceAttempt=Date.now();advanceBusy=true;
+ const c=code,rn=room.round,order=newOrder();
+ try{
+  await api.runTransaction(db,async tx=>{
+   const s=await tx.get(ref(c)),r=s.data();
+   if(!r||r.phase!=='reveal'||r.round!==rn||!r.ids.includes(uid)||!allReady(r))return;
+   const history=[...r.history,{order:r.order,answers:r.answers}];
+   if(r.round+1===r.deck.length)tx.update(ref(c),{phase:'final',history,ready:{}});
+   else tx.update(ref(c),{phase:'playing',round:r.round+1,order,startedAt:api.serverTimestamp(),answers:{},history,ready:{}});
+  });
+ }catch(e){console.warn(e)}
+ finally{advanceBusy=false}
 }
 async function leave(){
  const c=code;
@@ -189,7 +207,7 @@ function revealView(){
  const q=questionLive();const ids=sorted(room.ids);
  const rows=ids.map(id=>'<li>'+avatarLive(id)+'<strong>'+esc(room.players[id])+(id===uid?' <small>Você</small>':'')+'</strong><span class="live-earned">+'+roundPoints(room,id)+'</span><span class="live-total">'+totals(id)+'</span></li>').join('');
  const answers=q?q.items.map(([name,value],i)=>'<li><span class="live-index">'+String(i+1).padStart(2,'0')+'</span><strong>'+esc(name)+'</strong><span>'+esc(value)+'</span></li>').join(''):'';
- return shell(roomHeader(),'<div class="live-reveal-head"><span class="live-kicker">RODADA '+String(room.round+1).padStart(2,'0')+' / '+room.deck.length+'</span><h1>Revelação<span>.</span></h1></div><div class="live-reveal-grid"><section class="live-panel"><div class="live-sectionhead"><h2>Ordem correta</h2><span class="live-count">05</span></div><h3 class="live-answer-title">'+esc(q?.title||'')+'</h3><ol class="live-correct">'+answers+'</ol>'+(q?.url?'<a class="live-source" target="_blank" rel="noopener noreferrer" href="'+esc(q.url)+'">Fonte ↗</a>':'')+'</section><section class="live-panel"><div class="live-sectionhead"><h2>Placar</h2></div><div class="live-score-labels"><span></span><span>Rodada</span><span>Total</span></div><ol class="live-scores">'+rows+'</ol>'+(host()?'<button class="live-btn primary" data-live="next">'+(room.round+1===room.deck.length?'Resultado final':'Próxima rodada')+' <span>↗</span></button>':'<div class="live-wait-note">Aguardando anfitrião</div>')+'</section></div>');
+ return shell(roomHeader(),'<div class="live-reveal-head"><span class="live-kicker">RODADA '+String(room.round+1).padStart(2,'0')+' / '+room.deck.length+'</span><h1>Revelação<span>.</span></h1></div><div class="live-reveal-grid"><section class="live-panel"><div class="live-sectionhead"><h2>Ordem correta</h2><span class="live-count">05</span></div><h3 class="live-answer-title">'+esc(q?.title||'')+'</h3><ol class="live-correct">'+answers+'</ol>'+(q?.url?'<a class="live-source" target="_blank" rel="noopener noreferrer" href="'+esc(q.url)+'">Fonte ↗</a>':'')+'</section><section class="live-panel"><div class="live-sectionhead"><h2>Placar</h2></div><div class="live-score-labels"><span></span><span>Rodada</span><span>Total</span></div><ol class="live-scores">'+rows+'</ol>'+'<div class="live-ready-box"><div class="live-ready-head"><span>Prontos</span><strong id="live-ready-count">0 / 0</strong></div><div class="live-presence" id="live-ready-players"></div><button class="live-btn primary" data-live="ready" id="live-ready-btn">Pronto <span>✓</span></button><div class="live-status" id="live-ready-status" aria-live="polite"></div></div>'+'</section></div>');
 }
 function finalView(){
  const ids=sorted(room.ids),best=totals(ids[0]),winners=ids.filter(id=>totals(id)===best);
@@ -213,6 +231,14 @@ function sync(){
  $('#save-text').textContent=mode==='home'?'Online':connected?'Conectado':'Reconectando';
  for(const b of main.querySelectorAll('[data-live="create"],[data-live="join"]'))b.disabled=busy;
  for(const b of main.querySelectorAll('[data-live="start"],[data-live="next"],[data-live="close"]'))b.disabled=busy||!connected||(b.dataset.live==='start'&&room?.ids.length<2);
+ if(room?.phase==='reveal'){
+  const b=$('#live-ready-btn'),count=$('#live-ready-count'),people=$('#live-ready-players'),status=$('#live-ready-status'),mine=room.ready?.[uid]===true;
+  if(b){b.disabled=busy||!connected||mine;b.innerHTML=mine?'Pronto <span>✓</span>':'Estou pronto <span>✓</span>';b.classList.toggle('is-ready',mine)}
+  if(count)count.textContent=countReady()+' / '+room.ids.length;
+  if(people)people.innerHTML=room.ids.map(id=>'<span class="live-presence-person '+(room.ready?.[id]?'done':'')+'">'+avatarLive(id)+'<span>'+esc(room.players[id])+'</span>'+(room.ready?.[id]?'<b>✓</b>':'')+'</span>').join('');
+  if(status)status.textContent=!connected?'Reconectando…':allReady()?(room.round+1===room.deck.length?'Resultado final…':'Próxima rodada…'):mine?'Aguardando jogadores':'';
+  return;
+ }
  if(room?.phase!=='playing')return;
  const f=$('#live-finalize');if(!f)return;
  const stop=locked();f.disabled=stop;
@@ -226,7 +252,9 @@ function sync(){
  const p=$('#live-presence');if(p)p.innerHTML=room.ids.map(id=>'<span class="live-presence-person '+(room.answers[id]?.done?'done':'')+'">'+avatarLive(id)+'<span>'+esc(room.players[id])+'</span>'+(room.answers[id]?.done?'<b>✓</b>':'')+'</span>').join('');
 }
 function tick(){
- if(mode!=='online'||room?.phase!=='playing')return;
+ if(mode!=='online'||!room)return;
+ if(room.phase==='reveal'){if(allReady())nextRound();return}
+ if(room.phase!=='playing')return;
  const sec=remaining(),time=$('#live-time'),progress=$('#live-progress'),clockEl=$('#live-clock');
  if(time)time.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
  if(progress)progress.style.width=sec/60*100+'%';
@@ -262,7 +290,7 @@ main.addEventListener('click',e=>{
  if(a==='finish'){finalize();return}
  if(a==='invite'){invite();return}
  if(a==='local'){mode='local';draw();return}
- const fn={create,join,start,next:nextRound,leave,close}[a];if(fn)act(fn);
+ const fn={create,join,start,ready:markReady,leave,close}[a];if(fn)act(fn);
 });
 main.addEventListener('input',e=>{if(e.target.id==='live-name')rememberedName=e.target.value;if(e.target.id==='live-code')e.target.value=norm(e.target.value)});
 main.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='live-code')act(join)});
