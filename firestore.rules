@@ -140,5 +140,74 @@ service cloud.firestore {
       allow delete: if signed() && old().host == me();
     }
 
+    // Ordene Live — simultaneous timed rounds. Legacy collections remain intact.
+    match /ordeneLiveRooms/{code} {
+      function signed() { return request.auth != null; }
+      function me() { return request.auth.uid; }
+      function old() { return resource.data; }
+      function next() { return request.resource.data; }
+      function member() { return me() in old().players; }
+      function host() { return old().host == me(); }
+      function only(fields) { return next().diff(old()).affectedKeys().hasOnly(fields); }
+      function name(n) { return n is string && n.size() > 0 && n.size() <= 32; }
+      function perm(a) { return a is list && a.size() == 5 && a.hasAll([0,1,2,3,4]); }
+      function members(r) {
+        return r.ids is list && r.players is map && r.ids.size() >= 1 && r.ids.size() <= 6
+          && r.ids.toSet().size() == r.ids.size() && r.players.keys().toSet() == r.ids.toSet()
+          && r.ids[0] == r.host;
+      }
+      function lobbyChange() {
+        return old().phase == 'lobby' && only(['ids','players']) && members(next())
+          && next().players.diff(old().players).affectedKeys().hasOnly([me()])
+          && ((!(me() in old().players) && next().ids == old().ids.concat([me()]) && name(next().players[me()]))
+          || (member() && !host() && next().ids == old().ids.removeAll([me()])));
+      }
+      function start() {
+        return host() && old().phase == 'lobby' && old().ids.size() >= 2
+          && only(['phase','deck','round','order','startedAt','answers','history'])
+          && next().phase == 'playing' && next().round == 0
+          && next().deck is list && next().deck.size() >= 1 && next().deck.size() <= 120
+          && next().deck.toSet().size() == next().deck.size() && perm(next().order)
+          && next().startedAt == request.time && next().answers == {} && next().history == [];
+      }
+      function beforeEnd() { return request.time < old().startedAt + duration.value(60,'s'); }
+      function myAnswer() {
+        let a = next().answers[me()];
+        return member() && old().phase == 'playing' && beforeEnd() && only(['answers'])
+          && next().answers is map && next().answers.diff(old().answers).affectedKeys().hasOnly([me()])
+          && (!(me() in old().answers) || old().answers[me()].done == false)
+          && a is map && a.keys().hasAll(['order','done']) && a.keys().hasOnly(['order','done'])
+          && perm(a.order) && a.done is bool;
+      }
+      function doneAt(i) {
+        return old().ids.size() <= i || (old().ids[i] in old().answers && old().answers[old().ids[i]].done == true);
+      }
+      function allDone() { return doneAt(0) && doneAt(1) && doneAt(2) && doneAt(3) && doneAt(4) && doneAt(5); }
+      function reveal() {
+        return member() && old().phase == 'playing' && only(['phase']) && next().phase == 'reveal'
+          && (!beforeEnd() || allDone());
+      }
+      function advance() {
+        return host() && old().phase == 'reveal' && only(['phase','round','order','startedAt','answers','history'])
+          && next().history == old().history.concat([{'order':old().order,'answers':old().answers}])
+          && ((old().round + 1 < old().deck.size() && next().phase == 'playing'
+              && next().round == old().round + 1 && perm(next().order)
+              && next().startedAt == request.time && next().answers == {})
+          || (old().round + 1 == old().deck.size() && next().phase == 'final'
+              && next().round == old().round && next().order == old().order
+              && next().startedAt == old().startedAt && next().answers == old().answers));
+      }
+      allow get: if signed();
+      allow list: if false;
+      allow create: if signed() && code.matches('^[A-HJ-NP-Z2-9]{8}$')
+        && next().keys().hasAll(['host','ids','players','phase','deck','round','order','startedAt','answers','history'])
+        && next().keys().hasOnly(['host','ids','players','phase','deck','round','order','startedAt','answers','history'])
+        && next().host == me() && next().ids == [me()] && members(next()) && name(next().players[me()])
+        && next().phase == 'lobby' && next().deck == [] && next().round == 0 && next().order == []
+        && next().startedAt == null && next().answers == {} && next().history == [];
+      allow update: if signed() && (lobbyChange() || start() || myAnswer() || reveal() || advance());
+      allow delete: if signed() && host();
+    }
+
   }
 }

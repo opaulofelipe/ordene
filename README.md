@@ -1,18 +1,5 @@
-# Ordene — multiplayer online
+# Ordene
 
-O modo local permanece disponível, com as mesmas perguntas, pontuação e rodadas. O modo online usa autenticação anônima e Cloud Firestore do mesmo projeto utilizado pelo CinemaBattle. A coleção é `ordeneRooms`.
+Multiplayer simultâneo de 2 a 6 pessoas no Firebase compartilhado com CinemaBattle. Uma pergunta e uma ordem embaralhada por rodada para todos; cada jogador organiza em seu próprio aparelho. O cronômetro usa o timestamp do servidor e dura 60 segundos. Cada alteração de ordem é sincronizada; ao finalizar, a resposta fica bloqueada. Ao final do tempo ou quando todos finalizarem, qualquer participante conectado pode acionar a revelação. O anfitrião inicia e avança. Pontuação: 10 por posição e 10 de bônus por ordem perfeita. A última ordem aceita pelo servidor é pontuada quando o tempo acaba, ou a ordem inicial se nenhuma alteração tiver sido aceita. Em caso de desconexão, alterações não sincronizadas não contam. A revelação depende de um cliente conectado (sem servidor agendador). O som funciona após interação do usuário e pode ser silenciado. O modo local anterior permanece disponível. Novas salas usam ordeneLiveRooms, antigas permanecem intactas.
 
-## Ativação única no Firebase
-
-1. Abra o projeto Firebase já utilizado pelo CinemaBattle.
-2. Em Build > Firestore Database > Rules, acrescente o bloco `match /ordeneRooms/{code}` de `firestore.rules` dentro de `match /databases/{database}/documents`. O arquivo também inclui as regras originais do CinemaBattle; preserve quaisquer outras regras que já estejam publicadas.
-3. Clique em Publicar. Não use regras de teste abertas.
-4. Authentication > Sign-in method: Anônimo deve estar habilitado (como no CinemaBattle).
-
-## Como jogar
-
-Abra o GitHub Pages, clique em Jogar online, informe seu nome e crie uma sala. Compartilhe o link ou código. Cada convidado abre o link em outro dispositivo, informa o nome e entra. O anfitrião inicia com 2–6 jogadores. A ordem dos turnos, os desafios exclusivos, respostas e o placar são sincronizados. As alterações de ordem antes de confirmar são privadas ao navegador e restauradas ao recarregar. O anfitrião pode avançar após o resultado e encerrar a sala. Sair após o início preserva a vaga para reconexão; o mesmo navegador pode voltar pelo código. Não há cronômetro nem expulsão automática. Se o jogador da vez abandonar durante seu desafio, precisa retornar para a partida prosseguir. O modo é casual: o banco de respostas é distribuído ao navegador e não é antitrapaça competitivo.
-
-## Teste manual
-
-Após publicar regras, use dois navegadores/perfis independentes ou dispositivos (abas comuns compartilham a mesma autenticação). Teste criação, entrada, início, turno, arrastar/setas, confirmação, pontuação, avanço, recarga durante o desafio, reconexão, limite de seis, encerramento e retorno ao jogo local. A coleção é separada de cinemaRooms.
+As regras de produção são publicadas pelo repositório opaulofelipe/games em firebase/firestore.rules. Não publique regras isoladas. O arquivo local é somente referência. O jogo é casual: o banco de perguntas e as respostas da rodada existem no cliente/Firestore e não são protegidos contra inspeção técnica.
